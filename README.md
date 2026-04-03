@@ -11,26 +11,37 @@ PowerHunter is a power measurement and visualization toolkit consisting of:
 
 ---
 
-## Features
+## Components
 
-- **Real‑time plotting** of voltage and current using `pyqtgraph`.
-- **Dual‑axis view**:
-  - Left axis: Voltage (V)
-  - Right axis: Current (mA)
-- **Interactive timeline**:
-  - Pause / resume scrolling.
-  - Zoom in / zoom out with fixed time window.
-  - Mouse hover tooltip with precise time / voltage / current values.
-  - Drag to select a time range and show:
-    - Average voltage
-    - Average current
-    - Estimated energy consumption (mWh)
-- **Mode control for PowerHunterDevice**:
-  - Power Output Mode
-  - Series Connection Mode
-- **Device control**:
-  - Open / close measurement session.
-  - Set output voltage.
-  - Set sampling interval.
+- **PowerWatcher** (GUI): real‑time visualization of voltage and current, device control, and interactive analysis.  
+  See [`PowerWatcher/README.md`](PowerWatcher/README.md) for detailed usage, installation, and HID notes.
+- **PowerHunterDevice** (hardware): USB HID measurement probe streaming voltage/current samples to the host.
 
+---
 
+## Quick Start
+
+### 1. Clone the Repository
+
+```bash
+git clone https://github.com/grassroot-lab/PowerHunter.git
+cd PowerHunter
+```
+
+### 2. Run the GUI (PowerWatcher)
+
+The recommended way is to follow the instructions in [`PowerWatcher/README.md`](PowerWatcher/README.md), which cover:
+
+- Creating a virtual environment
+- Installing Python dependencies
+- Platform‑specific notes for HID access
+- How to start the **PowerWatcher** application
+
+---
+
+## Status
+
+This project is under active development.  
+APIs, packet formats, and device behavior may change without notice.
+
+Contributions, suggestions, and issue reports are welcome.
