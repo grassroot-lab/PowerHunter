@@ -1,10 +1,11 @@
-# Device Transmission Protocol 
-import sys
+# Device Transmission Protocol
+# Match current Artery Custom HID:
+#   Data channel Report ID = 0xF0
+#   REPORT_COUNT = 63 -> Windows transfer length = 64
+#   Ignore Report IDs 0x02/0x03/0x04/0x05 (LED / button)
 from datetime import datetime
-from UsbHid import UsbHid
+from UsbHid import UsbHid, REPORT_ID
 import struct
-
-REPORT_ID = 0x00   # 如果你的设备没有 Report ID，就用 0x00
 
 
 class DevTP():
@@ -14,38 +15,64 @@ class DevTP():
         self.time_list = time_list
         self.current_list = current_list
         self.voltage_list = voltage_list
-        # 启动 HID 线程
         self.dev = UsbHid()
         self.dev.data_received.connect(self.on_dev_receive)
         self.dev.start()
 
+    def _out_size(self) -> int:
+        return getattr(self.dev, "report_out_size", 64) or 64
+
+    def _build_out(self, payload: bytes) -> bytes:
+        """[0xF0] + command, padded to OutputReportByteLength (usually 64)."""
+        send_buf = bytes([REPORT_ID]) + payload
+        out_size = self._out_size()
+        if len(send_buf) < out_size:
+            send_buf = send_buf + bytes(out_size - len(send_buf))
+        else:
+            send_buf = send_buf[:out_size]
+        return send_buf
+
     def on_dev_receive(self, data):
+        if not data or len(data) < 2:
+            return
+
+        # Windows read usually includes Report ID; only parse data channel 0xF0
+        if data[0] == REPORT_ID:
+            data = data[1:]
+        elif data[0] != ord("p"):
+            return
+
+        # Upload packet: 'p' + N + interval + time(9) + reserved + samples[8]
+        # Samples start at offset 16
+        if len(data) < 16 or data[0] != ord("p"):
+            return
+
         N = data[1]
         interval = data[2]
+        max_n = (len(data) - 16) // 8
+        if N == 0 or N > max_n:
+            return
 
-        #print("interval ", interval)
-
-        year = int.from_bytes(data[3:5], byteorder='little')  # 2 bytes 小端
+        year = int.from_bytes(data[3:5], byteorder="little")
         month = data[5]
-        day   = data[6]
-        hour  = data[7]
-        minute= data[8]
-        second= data[9]
-        ms    = int.from_bytes(data[10:12], byteorder='little')
+        day = data[6]
+        hour = data[7]
+        minute = data[8]
+        second = data[9]
+        ms = int.from_bytes(data[10:12], byteorder="little")
 
-        if year < 2000:   # 无效时间包
+        if not (2000 <= year <= 2100 and 1 <= month <= 12 and 1 <= day <= 31
+                and hour <= 23 and minute <= 59 and second <= 59 and ms <= 999):
             print("Invalid timestamp, skip")
             return
 
-        dt = datetime(year, month, day, hour, minute, second, ms*1000)
-
+        dt = datetime(year, month, day, hour, minute, second, ms * 1000)
         t_ms = dt.timestamp() * 1000
 
         for num in range(N):
-            # 使用有符号整数解析（'i'表示signed int，'f'表示float）
-            current = struct.unpack('<f', data[(16 + num*8):(20 + num*8)])[0]
+            current = struct.unpack("<f", data[(16 + num * 8):(20 + num * 8)])[0]
             current /= 1000
-            voltage = struct.unpack('<f', data[(20 + num*8):(24 + num*8)])[0]
+            voltage = struct.unpack("<f", data[(20 + num * 8):(24 + num * 8)])[0]
             voltage /= 1000
             self.add_data(t_ms, current, voltage)
             t_ms += interval
@@ -59,131 +86,67 @@ class DevTP():
         if not self.dev:
             print("NO Device")
             return
-        
-        self.dev.open()
 
-        # 打开失败则不再发送后续数据
+        self.dev.open()
         if not self.dev or not getattr(self.dev, "is_open", False):
             print("HID device is not open, abort send_open_packet.")
             return
 
         now = datetime.now()
-
-        year = now.year              # 2025
-        month = now.month            # 1-12
-        day = now.day                # 1-31
-        hour = now.hour              # 0-23
-        minute = now.minute          # 0-59
-        second = now.second          # 0-59
-        ms = now.microsecond // 1000 # 0-999 取整除法
-
-        # 时间格式： 年(2B) 月(1B) 日(1B) 时(1B) 分(1B) 秒(1B) 毫秒(2B)
         time_packet = (
-            year.to_bytes(2, 'big') +
-            bytes([month, day, hour, minute, second]) +
-            ms.to_bytes(2, 'big')
+            now.year.to_bytes(2, "big") +
+            bytes([now.month, now.day, now.hour, now.minute, now.second]) +
+            (now.microsecond // 1000).to_bytes(2, "big")
         )
-
-        # ★★★你要发送的数据包（任意内容，自己改）★★★
-        payload = 'S'.encode('ascii') + time_packet
-
-        # ★★★ Windows HID 发送格式 ★★★
-        # 第一字节必须是 report_id（无 ID 时为 0x00）
-        send_buf = bytes([REPORT_ID]) + payload
-
-        # 如果不足 REPORT_SIZE，需要填充（大部分 HID 都要求填充）
-        if len(send_buf) < self.dev.report_size:
-            send_buf = send_buf + bytes(self.dev.report_size - len(send_buf))
-
         try:
-            self.dev.send(send_buf)
-            # QMessageBox.information(self, "发送成功", f"数据已发送：\n{send_buf.hex()}")
-        except Exception as e:
+            self.dev.send(self._build_out(b"S" + time_packet))
+        except Exception:
             print("send message error!")
-            # QMessageBox.critical(self, "发送失败", str(e))
 
     def send_close_packet(self):
         if not self.dev:
-            # QMessageBox.warning(self, "警告", "设备未连接！")
             return
-        
-        self.dev.close()
-
-        # ★★★你要发送的数据包（任意内容，自己改）★★★
-        payload = 'E'.encode('ascii')
-
-        # ★★★ Windows HID 发送格式 ★★★
-        # 第一字节必须是 report_id（无 ID 时为 0x00）
-        send_buf = bytes([REPORT_ID]) + payload
-
-        # 如果不足 REPORT_SIZE，需要填充（大部分 HID 都要求填充）
-        if len(send_buf) < self.dev.report_size:
-            send_buf = send_buf + bytes(self.dev.report_size - len(send_buf))
-
         try:
-            self.dev.send(send_buf)
-            # QMessageBox.information(self, "发送成功", f"数据已发送：\n{send_buf.hex()}")
-        except Exception as e:
+            if getattr(self.dev, "is_open", False):
+                self.dev.send(self._build_out(b"E"))
+        except Exception:
             print("send message error!")
+        self.dev.close()
 
     def send_select_mode_packet(self, value):
         if not self.dev:
-            # QMessageBox.warning(self, "警告", "设备未连接！")
             return
-
         print("select mode %d", value)
-        # ★★★你要发送的数据包（任意内容，自己改）★★★
-        payload = 'G'.encode('ascii') + value
-
-        # ★★★ Windows HID 发送格式 ★★★
-        # 第一字节必须是 report_id（无 ID 时为 0x00）
-        send_buf = bytes([REPORT_ID]) + payload
-
+        payload = b"G" + (bytes([value]) if isinstance(value, int) else bytes(value))
         try:
-            self.dev.send(send_buf)
-
-            # QMessageBox.information(self, "发送成功", f"数据已发送：\n{send_buf.hex()}")
-        except Exception as e:
+            self.dev.send(self._build_out(payload))
+        except Exception:
             print("send message error!")
-
 
     def set_voltage(self, value):
         if (not self.dev) or (not getattr(self.dev, "is_open", False)):
-            print("设备未连接，无法设置电压！")
+            print("Device not connected, cannot set voltage!")
             return
-        
-        value_int = int(value * 1000)  
+        value_int = int(value * 1000)
         print("voltage %d", value_int)
-        # ★★★你要发送的数据包（任意内容，自己改）★★★
-        payload = 'H'.encode('ascii') + value_int.to_bytes(2, 'big')
-
-        # ★★★ Windows HID 发送格式 ★★★
-        # 第一字节必须是 report_id（无 ID 时为 0x00）
-        send_buf = bytes([REPORT_ID]) + payload
-        print(send_buf)
+        send_buf = self._build_out(b"H" + value_int.to_bytes(2, "big"))
+        print(send_buf[:16].hex(), "...", f"len={len(send_buf)}")
         try:
             self.dev.send(send_buf)
-            # QMessageBox.information(self, "发送成功", f"数据已发送：\n{send_buf.hex()}")
-        except Exception as e:
+        except Exception:
             print("send message error!")
 
     def set_sample_interval(self, value):
         if (not self.dev) or (not getattr(self.dev, "is_open", False)):
-            print("设备未连接，无法设置采样间隔！")
+            print("Device not connected, cannot set sample interval!")
             return
-
-        # ★★★你要发送的数据包（任意内容，自己改）★★★
-        payload = 'I'.encode('ascii') + bytes([value])
-        send_buf = bytes([REPORT_ID]) + payload
-        print(send_buf)
+        send_buf = self._build_out(b"I" + bytes([value]))
+        print(send_buf[:8].hex(), "...", f"len={len(send_buf)}")
         try:
             self.dev.send(send_buf)
-            # QMessageBox.information(self, "发送成功", f"数据已发送：\n{send_buf.hex()}")
-        except Exception as e:
+        except Exception:
             print("send message error!")
-
 
     def close(self):
         if self.dev:
             self.dev.close()
-

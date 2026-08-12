@@ -79,14 +79,14 @@ If everything is configured correctly and the **PowerHunterDevice** is connected
 
 The device enumerates as a USB HID with:
 
-- Vendor ID (VID): `0x0483`
-- Product ID (PID): `0x5710`
+- Vendor ID (VID): `0x2E3C`
+- Product ID (PID): `0x5745`
 
 On Linux, you may need appropriate udev rules to access `/dev/hidraw*` without `sudo`, for example:
 
 ```bash
 sudo tee /etc/udev/rules.d/99-powerhunter-hid.rules >/dev/null <<'EOF'
-SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="5710", MODE="0660", GROUP="plugdev"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="2e3c", ATTRS{idProduct}=="5745", MODE="0660", GROUP="plugdev"
 EOF
 
 sudo udevadm control --reload-rules

@@ -1,2 +1,12 @@
 PowerWatcher/.venv/
 PowerWatcher/__pycache__/
+
+# Device build & IDE
+PowerHunterDevice/build/
+PowerHunterDevice/.vscode/
+PowerHunterDevice/.clangd
+
+# Workbench backup copies
+PowerHunterDevice/**/backup/
+PowerHunterDevice/**/*.bak
+*.bak

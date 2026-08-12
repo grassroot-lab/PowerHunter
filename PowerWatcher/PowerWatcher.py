@@ -45,17 +45,17 @@ class MainWindow(QWidget):
         layout.addLayout(zoom_layout)
         self.zoom_in_btn.clicked.connect(self.on_zoom_in)
         self.zoom_out_btn.clicked.connect(self.on_zoom_out)
-        
+
         # Time window size in milliseconds (default 5 seconds)
         self.time_window_ms = 5000
-        # 保存暂停前的X轴范围，用于恢复时保持zoom大小
+        # Saved X-axis range while paused, to restore the same zoom
         self.paused_x_range = None
-        
-        # 拖动选择相关变量
+
+        # Drag-to-select state
         self.is_dragging = False
         self.drag_start_pos = None
         self.drag_start_time = None
-        self.selection_region = None  # 用于显示选择区域的LinearRegionItem
+        self.selection_region = None  # LinearRegionItem for selection range
 
         # Mode Select Button
         mode_layout = QHBoxLayout()
@@ -68,131 +68,129 @@ class MainWindow(QWidget):
         self.series_connection_btn.clicked.connect(self.on_series_connection_mode_btn)
         layout.addLayout(mode_layout)
 
-        self.label = QLabel("Voltage: 0.00 V")
+        self.label = QLabel("Voltage: 3.00 V")
         layout.addWidget(self.label)
 
         self.slider = QSlider(Qt.Horizontal)
-        # 设置滑块范围（0 ~ 5V，步长50mV）
-        self.slider.setMinimum(20)
-        self.slider.setMaximum(80)  # 5V / 0.05V = 100
-        self.slider.setValue(0)
+        # TPS7A47: 1.4 V ~ 20.5 V, step 100 mV
+        self.slider.setMinimum(14)     # 1.4 V
+        self.slider.setMaximum(205)    # 20.5 V
+        self.slider.setValue(30)       # default 3.0 V, matches firmware
         self.slider.setTickInterval(1)
         self.slider.setSingleStep(1)
         self.slider.setTickPosition(QSlider.TickPosition.TicksBelow)
 
-        # 信号连接
+        # Signal connection
         self.slider.valueChanged.connect(self.on_setting_voltage)
 
         layout.addWidget(self.slider)
-
 
         self.sampleIntervalLabel = QLabel("Sample Interval: 0 ms")
         layout.addWidget(self.sampleIntervalLabel)
 
         self.sampleIntervalSlider = QSlider(Qt.Horizontal)
-        # 设置滑块范围（0 ~ 5V，步长50mV）
-        self.sampleIntervalSlider.setMinimum(1)    # 1ms
-        self.sampleIntervalSlider.setMaximum(100)  # 100ms
+        # Sample interval range: 1 ms ~ 100 ms
+        self.sampleIntervalSlider.setMinimum(1)    # 1 ms
+        self.sampleIntervalSlider.setMaximum(100)  # 100 ms
         self.sampleIntervalSlider.setValue(1)
         self.sampleIntervalSlider.setTickInterval(1)
         self.sampleIntervalSlider.setSingleStep(1)
         self.sampleIntervalSlider.setTickPosition(QSlider.TickPosition.TicksBelow)
 
-        # 信号连接
+        # Signal connection
         self.sampleIntervalSlider.valueChanged.connect(self.on_setting_sample_interval)
 
         layout.addWidget(self.sampleIntervalSlider)
 
-
-        self.time_list = []     # 存放时间戳（数值型）
-        self.voltage_list = []   # 电压
-        self.current_list = []   # 电流
+        self.time_list = []      # timestamps (numeric, ms)
+        self.voltage_list = []   # voltage
+        self.current_list = []   # current
 
         self.DevTP = DevTP(self.time_list, self.current_list, self.voltage_list)
 
-        # 创建图表
+        # Create plot
         self.plot_widget = pg.PlotWidget()
         self.plot_widget.setBackground("w")
         self.plot_widget.showGrid(x=True, y=True)
-        
-        # 启用鼠标交互：允许缩放和平移
-        self.plot_widget.setMouseEnabled(x=True, y=True)  # 允许X和Y轴缩放
-        self.plot_widget.showButtons()  # 显示缩放/平移按钮
 
-        # 主曲线，左轴 (Voltage)
+        # Enable mouse interaction: zoom and pan
+        self.plot_widget.setMouseEnabled(x=True, y=True)
+        self.plot_widget.showButtons()
+
+        # Main curve, left axis (Voltage)
         self.plot_widget.setLabel('left', 'Voltage', units='V')
-        # 禁用自动SI单位前缀，固定显示V
+        # Disable auto SI prefix, always show V
         self.plot_widget.getAxis('left').enableAutoSIPrefix(False)
-        # 允许显示负电压，初始范围0V到10V
+        # Allow negative voltage display; initial range 0 V to 10 V
         self.plot_widget.setYRange(0, 10)
-        # 设置电压轴的范围限制，防止缩放超出范围
+        # Voltage axis limits to avoid over-zooming
         self.plot_widget.getViewBox().setLimits(yMin=0, yMax=85)
         self.voltage_curve = self.plot_widget.plot(pen='b', name="Voltage")
 
-        # 右轴：电流
+        # Right axis: Current
         self.plot_widget.showAxis('right')
         self.plot_widget.setLabel('right', 'Current', units='mA')
-        # 禁用自动SI单位前缀，固定显示mA
+        # Disable auto SI prefix, always show mA
         self.plot_widget.getAxis('right').enableAutoSIPrefix(False)
 
         self.current_view = pg.ViewBox()
         self.plot_widget.scene().addItem(self.current_view)
         self.plot_widget.getAxis('right').linkToView(self.current_view)
         self.current_view.setXLink(self.plot_widget)
-        # 电流曲线绑定到右侧 ViewBox
+        # Bind current curve to right ViewBox
         self.current_curve = pg.PlotDataItem(pen='r', name="Current")
         self.current_view.addItem(self.current_curve)
 
-        # 允许显示负电流，初始范围-250mA到250mA
+        # Allow negative current; initial range -250 mA to 250 mA
         self.current_view.setYRange(-250, 250)
-        # 设置电流轴的范围限制，防止缩放超出范围
+        # Current axis limits to avoid over-zooming
         self.current_view.setLimits(yMin=-1000, yMax=1000)
 
-        # 保持右轴和主轴同步
+        # Keep right axis synced with main axis
         self.plot_widget.getViewBox().sigResized.connect(self.updateViews)
 
-        # 创建鼠标悬停提示框
+        # Mouse hover tooltip
         self.tooltip = pg.TextItem(
-            anchor=(0, 0), 
-            border='k',  # 黑色边框
-            fill=(255, 255, 240, 230),  # 浅黄色背景，半透明
-            color='k'  # 黑色文字
+            anchor=(0, 0),
+            border='k',  # black border
+            fill=(255, 255, 240, 230),  # light yellow, semi-transparent
+            color='k'  # black text
         )
-        self.tooltip.setZValue(1000)  # 确保提示框在最上层
+        self.tooltip.setZValue(1000)  # keep tooltip on top
         self.plot_widget.addItem(self.tooltip)
-        self.tooltip.hide()  # 初始隐藏
+        self.tooltip.hide()  # hidden initially
 
-        # 连接鼠标移动信号
+        # Mouse move signal
         self.plot_widget.scene().sigMouseMoved.connect(self.on_mouse_moved)
-        
-        # 创建选择区域（LinearRegionItem用于显示拖动选择的时间范围）
+
+        # Selection region (LinearRegionItem for drag-selected time range)
         self.selection_region = pg.LinearRegionItem(
             values=[0, 0],
-            brush=(100, 150, 255, 50),  # 半透明蓝色
-            pen=(100, 150, 255, 200),   # 蓝色边框
-            movable=False,              # 不允许拖动边界
+            brush=(100, 150, 255, 50),  # semi-transparent blue
+            pen=(100, 150, 255, 200),   # blue border
+            movable=False,              # do not allow dragging edges
             bounds=None
         )
         self.selection_region.setZValue(10)
-        self.selection_region.hide()  # 初始隐藏
+        self.selection_region.hide()  # hidden initially
         self.plot_widget.addItem(self.selection_region)
-        
-        # 安装事件过滤器以检测鼠标按下和释放
+
+        # Event filter for mouse press/release
         self.plot_widget.installEventFilter(self)
 
         layout.addWidget(self.plot_widget)
         self.setLayout(layout)
 
-        # 定时器模拟实时数据
+        # Timer for plot refresh
         self.timer = QTimer()
         self.timer.timeout.connect(self.update_plot)
-        
+
     def eventFilter(self, obj, event):
-        """事件过滤器，用于检测鼠标按下和释放"""
+        """Event filter for mouse press/release on the plot."""
         if obj == self.plot_widget and isinstance(event, QMouseEvent):
             if event.type() == QMouseEvent.Type.MouseButtonPress:
                 if event.button() == Qt.LeftButton and self.is_paused:
-                    # 鼠标按下，开始拖动选择
+                    # Mouse press: start drag selection
                     viewbox = self.plot_widget.getViewBox()
                     scene_pos = self.plot_widget.mapToScene(event.pos())
                     if viewbox.sceneBoundingRect().contains(scene_pos):
@@ -201,93 +199,92 @@ class MainWindow(QWidget):
                         self.is_dragging = True
                         self.drag_start_pos = scene_pos
                         self.drag_start_time = mouse_x
-                        # 显示选择区域
+                        # Show selection region
                         self.selection_region.setRegion([mouse_x, mouse_x])
                         self.selection_region.show()
-                        # 禁用plot_widget的鼠标交互，防止拖动时平移视图
+                        # Disable plot mouse interaction to avoid panning while dragging
                         self.plot_widget.setMouseEnabled(x=False, y=False)
-                        return True  # 阻止默认的鼠标事件处理
-            
+                        return True  # block default mouse handling
+
             elif event.type() == QMouseEvent.Type.MouseButtonRelease:
                 if event.button() == Qt.LeftButton and self.is_dragging:
-                    # 鼠标释放，结束拖动
+                    # Mouse release: end drag
                     self.is_dragging = False
-                    # 恢复plot_widget的鼠标交互
+                    # Restore plot mouse interaction
                     self.plot_widget.setMouseEnabled(x=True, y=True)
-                    # 保持选择区域和统计信息显示
-                    return True  # 阻止默认的鼠标事件处理
-        
+                    # Keep selection region and statistics visible
+                    return True  # block default mouse handling
+
         return super().eventFilter(obj, event)
-    
+
     def updateViews(self):
             self.current_view.setGeometry(self.plot_widget.getViewBox().sceneBoundingRect())
             self.current_view.linkedViewChanged(self.plot_widget.getViewBox(), self.current_view.XAxis)
 
     def on_mouse_moved(self, pos):
-        """处理鼠标移动事件，显示数据点信息（仅在暂停状态下显示）"""
-        # 只有在暂停状态下才显示提示框
+        """Handle mouse move; show point info only while paused."""
+        # Tooltip only while paused
         if not self.is_paused:
             self.tooltip.hide()
             if self.is_dragging:
                 self.is_dragging = False
                 self.selection_region.hide()
             return
-        
+
         if len(self.time_list) == 0:
             self.tooltip.hide()
             if self.is_dragging:
                 self.is_dragging = False
                 self.selection_region.hide()
             return
-        
-        # 将场景坐标转换为视图坐标（数据坐标）
+
+        # Convert scene coords to view (data) coords
         viewbox = self.plot_widget.getViewBox()
-        
-        # 如果正在拖动，更新选择区域
+
+        # While dragging, update selection region
         if self.is_dragging and viewbox.sceneBoundingRect().contains(pos):
             mouse_point = viewbox.mapSceneToView(pos)
             mouse_x = mouse_point.x()
-            
-            # 更新选择区域
+
+            # Update selection region
             start_time = min(self.drag_start_time, mouse_x)
             end_time = max(self.drag_start_time, mouse_x)
             self.selection_region.setRegion([start_time, end_time])
-            
-            # 计算选择范围内的统计信息
+
+            # Compute statistics for the selected range
             self.update_selection_statistics(start_time, end_time, mouse_point)
             return
-        
-        # 正常悬停显示
+
+        # Normal hover
         if viewbox.sceneBoundingRect().contains(pos):
-            # 转换为数据坐标
+            # Convert to data coords
             mouse_point = viewbox.mapSceneToView(pos)
             mouse_x = mouse_point.x()
             mouse_y = mouse_point.y()
-            
-            # 找到最近的数据点（根据X坐标，即时间）
+
+            # Find nearest data point by X (time)
             if len(self.time_list) > 0:
-                # 使用numpy找到最近的索引
+                # Use numpy to find nearest index
                 time_array = np.array(self.time_list)
                 idx = np.argmin(np.abs(time_array - mouse_x))
-                
-                # 获取该点的数据
+
+                # Read that point
                 time_val = self.time_list[idx]
                 voltage_val = self.voltage_list[idx]
                 current_val = self.current_list[idx]
-                
-                # 格式化时间（从毫秒时间戳转换为可读格式）
+
+                # Format time (ms timestamp -> readable string)
                 try:
                     time_str = datetime.fromtimestamp(time_val / 1000.0).strftime('%H:%M:%S.%f')[:-3]
                 except (ValueError, OSError):
-                    # 如果时间戳无效，直接显示数值
+                    # Invalid timestamp: show raw value
                     time_str = f"{time_val:.0f} ms"
-                
-                # 更新提示框文本
-                tooltip_text = f"时间: {time_str}\n电压: {voltage_val:.2f} V\n电流: {current_val:.4f} mA"
+
+                # Update tooltip text
+                tooltip_text = f"Time: {time_str}\nVoltage: {voltage_val:.2f} V\nCurrent: {current_val:.4f} mA"
                 self.tooltip.setText(tooltip_text)
-                
-                # 设置提示框位置（在鼠标位置附近，使用鼠标的Y坐标）
-                # 稍微偏移，避免遮挡鼠标
+
+                # Place tooltip near mouse; slight offset so it does not cover the cursor
                 offset_x = (viewbox.viewRange()[0][1] - viewbox.viewRange()[0][0]) * 0.02
                 self.tooltip.setPos(mouse_x + offset_x, mouse_y)
                 self.tooltip.show()
@@ -295,100 +292,96 @@ class MainWindow(QWidget):
                 self.tooltip.hide()
         else:
             self.tooltip.hide()
-    
+
     def update_selection_statistics(self, start_time, end_time, mouse_point):
-        """计算选择范围内的统计信息并更新提示框"""
+        """Compute statistics for the selected range and update the tooltip."""
         if len(self.time_list) == 0:
             return
-        
-        # 找到选择范围内的数据点索引
+
+        # Find indices inside the selection
         time_array = np.array(self.time_list)
-        # 找到在范围内的索引
         mask = (time_array >= start_time) & (time_array <= end_time)
         indices = np.where(mask)[0]
-        
+
         if len(indices) == 0:
-            # 如果没有数据点，隐藏提示框
+            # No points in range: hide tooltip
             self.tooltip.hide()
             return
-        
-        # 计算平均值和耗电量
+
+        # Averages and energy
         selected_voltages = [self.voltage_list[i] for i in indices]
         selected_currents = [self.current_list[i] for i in indices]
         selected_times = [self.time_list[i] for i in indices]
-        
+
         avg_voltage = np.mean(selected_voltages)
         avg_current = np.mean(selected_currents)
-        
-        # 计算耗电量：对每个时间段积分
-        # 能量 = Σ(电压(V) * 电流(A) * 时间间隔(s))
-        # 电流单位是mA，需要转换为A
+
+        # Energy: integrate over each time segment
+        # Energy = Σ(V * I_A * dt_s); current is in mA, convert to A
         total_energy_joules = 0.0
         if len(selected_times) > 1:
-            # 计算每个时间段的能量并累加
+            # Accumulate energy per segment
             for i in range(len(selected_times) - 1):
-                dt = (selected_times[i + 1] - selected_times[i]) / 1000.0  # 时间间隔（秒）
-                # 使用当前点和下一个点的平均值作为该时间段的功率
+                dt = (selected_times[i + 1] - selected_times[i]) / 1000.0  # seconds
+                # Use average of adjacent points as segment power
                 v_avg = (selected_voltages[i] + selected_voltages[i + 1]) / 2.0
                 i_avg = (selected_currents[i] + selected_currents[i + 1]) / 2.0
-                # 功率 = V * I，能量 = 功率 * 时间
-                power_watts = v_avg * (i_avg / 1000.0)  # 转换为瓦特
+                # Power = V * I, energy = power * time
+                power_watts = v_avg * (i_avg / 1000.0)  # watts
                 total_energy_joules += power_watts * dt
         elif len(selected_times) == 1:
-            # 只有一个数据点，使用平均值估算
+            # Single point: estimate with averages
             time_span_seconds = (end_time - start_time) / 1000.0
             total_energy_joules = avg_voltage * (avg_current / 1000.0) * time_span_seconds
-        
-        # 转换为毫瓦时（mWh）：1 J = 1 W·s = (1/3600) Wh = (1000/3600) mWh
-        # 所以：能量(mWh) = 能量(J) / 3.6
-        energy_mwh = total_energy_joules / 3.6  # 转换为毫瓦时
-        
-        # 格式化时间范围
+
+        # Convert to mWh: 1 J = 1 W·s = (1/3600) Wh = (1000/3600) mWh
+        # energy_mWh = energy_J / 3.6
+        energy_mwh = total_energy_joules / 3.6
+
+        # Format time range
         try:
             start_time_str = datetime.fromtimestamp(start_time / 1000.0).strftime('%H:%M:%S.%f')[:-3]
             end_time_str = datetime.fromtimestamp(end_time / 1000.0).strftime('%H:%M:%S.%f')[:-3]
         except (ValueError, OSError):
             start_time_str = f"{start_time:.0f} ms"
             end_time_str = f"{end_time:.0f} ms"
-        
-        # 更新提示框文本
+
+        # Update tooltip text
         tooltip_text = (
-            f"时间范围: {start_time_str} ~ {end_time_str}\n"
-            f"平均电压: {avg_voltage:.2f} V\n"
-            f"平均电流: {avg_current:.4f} mA\n"
-            f"耗电量: {energy_mwh:.6f} mWh"
+            f"Time range: {start_time_str} ~ {end_time_str}\n"
+            f"Avg voltage: {avg_voltage:.2f} V\n"
+            f"Avg current: {avg_current:.4f} mA\n"
+            f"Energy: {energy_mwh:.6f} mWh"
         )
         self.tooltip.setText(tooltip_text)
-        
-        # 设置提示框位置（在鼠标位置附近）
+
+        # Place tooltip near mouse
         viewbox = self.plot_widget.getViewBox()
         offset_x = (viewbox.viewRange()[0][1] - viewbox.viewRange()[0][0]) * 0.02
         self.tooltip.setPos(end_time + offset_x, mouse_point.y())
         self.tooltip.show()
 
-
-
-    # 绘图刷新：每50ms或100ms执行
+    # Plot refresh every 100 ms
     def update_plot(self):
         if len(self.time_list) == 0:
-            return  # 空数据直接跳过
+            return  # skip empty data
         self.voltage_curve.setData(self.time_list, self.voltage_list)
         self.current_curve.setData(self.time_list, self.current_list)
 
-        # 只有在未暂停时才自动滚动到最新数据
+        # Auto-scroll to latest data only when not paused
         if not self.is_paused:
             self.plot_widget.setXRange(self.time_list[-1] - self.time_window_ms, self.time_list[-1])
 
     def on_setting_voltage(self, value):
-        voltage = value * 0.05  # 转换回伏特
-        
-        # 这里可以调用你的设备控制函数设置电压
+        voltage = value * 0.1  # slider unit = 100 mV
+
+        # Send voltage set command to device
         self.DevTP.set_voltage(voltage)
 
         self.label.setText(f"Voltage: {voltage:.2f} V")
 
     def on_setting_sample_interval(self, value):
-        sample_interval = value * 1  # 转换回毫秒
+        sample_interval = value * 1  # convert back to ms
         self.DevTP.set_sample_interval(sample_interval)
         self.sampleIntervalLabel.setText(f"Sample Interval: {sample_interval} ms")
 
@@ -397,7 +390,7 @@ class MainWindow(QWidget):
         self.current_list.clear()
         self.voltage_list.clear()
         self.DevTP.send_open_packet()
-        self.timer.start(100)   # 100ms刷新
+        self.timer.start(100)   # refresh every 100 ms
 
     def on_close_btn(self):
         self.DevTP.send_close_packet()
@@ -409,24 +402,24 @@ class MainWindow(QWidget):
         self.pause_btn.setText("Pause")
 
     def on_pause_btn(self):
-        """暂停/继续按钮处理"""
+        """Pause / resume button handler."""
         self.is_paused = not self.is_paused
         if self.is_paused:
             self.pause_btn.setText("Resume")
-            # 暂停时，保存当前的X轴范围（zoom大小），不改变视图
+            # On pause: save current X range (zoom), do not change view
             viewbox = self.plot_widget.getViewBox()
-            x_range = viewbox.viewRange()[0]  # 获取当前X轴范围 [min, max]
+            x_range = viewbox.viewRange()[0]  # current X range [min, max]
             self.paused_x_range = x_range
-            # 根据当前范围计算time_window_ms，用于恢复时保持相同的zoom
+            # Derive time_window_ms from current range to keep zoom on resume
             if x_range[1] > x_range[0]:
                 self.time_window_ms = x_range[1] - x_range[0]
         else:
             self.pause_btn.setText("Pause")
-            # 继续时，隐藏提示框和选择区域，恢复自动滚动到最新数据，使用保存的time_window_ms保持zoom大小
+            # On resume: hide tooltip/selection, resume auto-scroll with saved zoom
             self.tooltip.hide()
             self.selection_region.hide()
             self.is_dragging = False
-            # 确保恢复鼠标交互
+            # Ensure mouse interaction is restored
             self.plot_widget.setMouseEnabled(x=True, y=True)
             if len(self.time_list) > 0:
                 self.plot_widget.setXRange(self.time_list[-1] - self.time_window_ms, self.time_list[-1])
@@ -438,16 +431,16 @@ class MainWindow(QWidget):
         self.DevTP.send_select_mode_packet(b'\x00')
 
     def on_zoom_in(self):
-        """缩小时间窗口，显示更短时间的数据"""
-        self.time_window_ms = max(1000, self.time_window_ms * 0.7)  # 最小1秒
-        # 如果未暂停，立即更新视图
+        """Shrink time window to show a shorter span."""
+        self.time_window_ms = max(1000, self.time_window_ms * 0.7)  # min 1 s
+        # If not paused, update view immediately
         if not self.is_paused and len(self.time_list) > 0:
             self.plot_widget.setXRange(self.time_list[-1] - self.time_window_ms, self.time_list[-1])
 
     def on_zoom_out(self):
-        """放大时间窗口，显示更长时间的数据"""
-        self.time_window_ms = min(86400000, self.time_window_ms * 1.5)  # 最大24hours
-        # 如果未暂停，立即更新视图
+        """Expand time window to show a longer span."""
+        self.time_window_ms = min(86400000, self.time_window_ms * 1.5)  # max 24 hours
+        # If not paused, update view immediately
         if not self.is_paused and len(self.time_list) > 0:
             self.plot_widget.setXRange(self.time_list[-1] - self.time_window_ms, self.time_list[-1])
 
